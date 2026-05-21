@@ -4,6 +4,7 @@
 pub mod boot;
 pub mod cpu;
 pub mod csr;
+pub mod hext;
 pub mod trap;
 
 pub use cpu::{DTB_ADDR, MAX_HARTS, PER_CPU, PerCpu, STACK_SIZE_PER_HART, percpu};

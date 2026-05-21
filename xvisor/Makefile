@@ -6,6 +6,8 @@
 #   make run        -> build + launch QEMU on -machine virt with H-extension
 #   make trap-test  -> build with --features trap-canary, run under QEMU,
 #                       grep stdout for the trap line + post-trap banner
+#   make hext-check -> build (default features), run under QEMU, grep stdout
+#                       for the four H-ext CSR dump lines + banner
 #   make fmt        -> cargo fmt --all
 #   make clippy     -> cargo clippy with -D warnings
 #   make test       -> no-op (xvisor is bin-only; host test harness lands later)
@@ -39,6 +41,12 @@ TRAP_LOG       := /tmp/xvisor-trap.log
 TRAP_LINE_RE   := ^xvisor: trap cause=0x3 sepc=0x[0-9a-f]+ stval=0x[0-9a-f]+$$
 BANNER_RE      := ^xvisor: hello from HS-mode \(hartid=0, dtb=0x[0-9a-f]+\)$$
 
+HEXT_LOG       := /tmp/xvisor-hext.log
+HEXT_HEDELEG_RE := ^xvisor: hext hedeleg=0x0$$
+HEXT_HIDELEG_RE := ^xvisor: hext hideleg=0x444$$
+HEXT_HGATP_RE   := ^xvisor: hext hgatp=0x0$$
+HEXT_HSTATUS_RE := ^xvisor: hext hstatus=0x[0-9a-f]+$$
+
 build:
 	$(CARGO) build --$(MODE) --target $(TARGET)
 
@@ -50,6 +58,14 @@ trap-test:
 	$(QEMU_SYSTEM) $(QEMU_FLAGS) | tee $(TRAP_LOG)
 	@grep -E '$(TRAP_LINE_RE)' $(TRAP_LOG)
 	@grep -E '$(BANNER_RE)' $(TRAP_LOG)
+
+hext-check: build
+	$(QEMU_SYSTEM) $(QEMU_FLAGS) | tee $(HEXT_LOG)
+	@grep -E '$(BANNER_RE)' $(HEXT_LOG)
+	@grep -E '$(HEXT_HEDELEG_RE)' $(HEXT_LOG)
+	@grep -E '$(HEXT_HIDELEG_RE)' $(HEXT_LOG)
+	@grep -E '$(HEXT_HGATP_RE)' $(HEXT_LOG)
+	@grep -E '$(HEXT_HSTATUS_RE)' $(HEXT_LOG)
 
 fmt:
 	$(CARGO) fmt --all
@@ -64,4 +80,4 @@ clean:
 	$(CARGO) clean
 
 .DEFAULT_GOAL := build
-.PHONY: build run trap-test fmt clippy test clean
+.PHONY: build run trap-test hext-check fmt clippy test clean

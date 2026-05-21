@@ -11,5 +11,6 @@ are auto-maintained.
 |---------|-------|----------|
 | `framework` | add xvisor basic framework | 2026-05-19 from task `framework` |
 | `trap` | add xvisor trap | 2026-05-20 from task `trap` |
+| `hext` | add xvisor hext | 2026-05-21 from task `hext` |
 
 <!-- ARK:FEATURES:END -->

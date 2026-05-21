@@ -83,3 +83,31 @@ HS-mode trap entry + Rust dispatcher; ebreak round-trip via `trap-canary` cargo 
 | Hash | Message |
 |------|---------|
 | _(none)_ |   |
+
+## Session 4: Add xvisor hext framework
+
+**Date**: 2026-05-21
+**Slug**: hext
+**Branch**: `feat/xvisor-hext`
+**Base Branch**: `feat/xvisor`
+**Start Head**: `638b92d`
+**Closing Commit**: <PENDING:hext>
+
+### Summary
+
+H-ext CSRs programmed at boot (hedeleg=0, hideleg, hgatp=0, hstatus.SPV); `make hext-check` asserts each via tee+grep.
+
+### Main Changes
+
+| Area | Description |
+|------|-------------|
+| hext | New `hal/arch/riscv/hext` module: expected consts + `init` + `dump`. |
+| csr | Eight H-ext CSR wrappers in `csr.rs` addressed by numeric encoding. |
+| boot | `_start` calls `init_hext` trampoline after `install_trap_vector`. |
+| harness | `make hext-check` tees stdout + greps 5 lines; banner + 4 dump lines. |
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| _(none)_ |   |

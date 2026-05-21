@@ -1,0 +1,14 @@
+id = "hext"
+title = "add xvisor hext"
+tier = "deep"
+phase = "committed"
+iteration = 3
+max_iterations = 3
+created_at = "2026-05-21T10:30:42.553134Z"
+updated_at = "2026-05-21T12:15:17.488130Z"
+committed_at = "2026-05-21T12:15:17.488130Z"
+branch = "feat/xvisor-hext"
+worktree_path = ".ark/worktrees/feat/xvisor-hext"
+base_branch = "feat/xvisor"
+start_head = "638b92db7a5fc42f4e7ef6827c6f1bb1dcb0f10b"
+journal_path = ".ark/workspace/anekoique/journal-1.md"

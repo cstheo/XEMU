@@ -7,7 +7,9 @@
 
 use core::{ptr::addr_of_mut, sync::atomic::Ordering};
 
-use super::{DTB_ADDR, MAX_HARTS, PER_CPU, PerCpu, STACK_SIZE_PER_HART, csr, trap::trap_entry};
+use super::{
+    DTB_ADDR, MAX_HARTS, PER_CPU, PerCpu, STACK_SIZE_PER_HART, csr, hext, trap::trap_entry,
+};
 
 /// Total boot-time stack reservation in `.bss.stack`.
 const STACK_BYTES: usize = STACK_SIZE_PER_HART * MAX_HARTS;
@@ -45,6 +47,9 @@ pub unsafe extern "C" fn _start() -> ! {
         // install the HS-mode trap vector in stvec
         "call   {install_trap_vector}",
 
+        // program the H-extension CSRs into hypervisor posture
+        "call   {init_hext}",
+
         // restore the handoff and call rust_main(hartid, dtb)
         "mv     a0, s0",
         "mv     a1, s1",
@@ -59,6 +64,7 @@ pub unsafe extern "C" fn _start() -> ! {
         clear_bss            = sym clear_bss,
         arch_setup           = sym arch_setup,
         install_trap_vector  = sym install_trap_vector,
+        init_hext            = sym init_hext,
         rust_main            = sym crate::rust_main,
     );
 }
@@ -121,6 +127,12 @@ unsafe extern "C" fn install_trap_vector() {
     unsafe {
         csr::write_stvec(trap_entry as *const () as usize);
     }
+}
+
+/// Program the H-extension CSRs into hypervisor posture. Called from the
+/// `_start` naked asm body after `install_trap_vector`.
+unsafe extern "C" fn init_hext() {
+    hext::init();
 }
 
 unsafe extern "C" {
