@@ -8,7 +8,7 @@
 use core::{ptr::addr_of_mut, sync::atomic::Ordering};
 
 use super::{
-    DTB_ADDR, MAX_HARTS, PER_CPU, PerCpu, STACK_SIZE_PER_HART, csr, hext, trap::trap_entry,
+    DTB_ADDR, MAX_HARTS, PER_CPU, PerCpu, STACK_SIZE_PER_HART, csr, hext, mm, trap::trap_entry,
 };
 
 /// Total boot-time stack reservation in `.bss.stack`.
@@ -50,6 +50,9 @@ pub unsafe extern "C" fn _start() -> ! {
         // program the H-extension CSRs into hypervisor posture
         "call   {init_hext}",
 
+        // build the G-stage identity table and program hgatp
+        "call   {init_mm}",
+
         // restore the handoff and call rust_main(hartid, dtb)
         "mv     a0, s0",
         "mv     a1, s1",
@@ -65,6 +68,7 @@ pub unsafe extern "C" fn _start() -> ! {
         arch_setup           = sym arch_setup,
         install_trap_vector  = sym install_trap_vector,
         init_hext            = sym init_hext,
+        init_mm              = sym init_mm,
         rust_main            = sym crate::rust_main,
     );
 }
@@ -133,6 +137,13 @@ unsafe extern "C" fn install_trap_vector() {
 /// `_start` naked asm body after `install_trap_vector`.
 unsafe extern "C" fn init_hext() {
     hext::init();
+}
+
+/// Build the G-stage identity table for the hypervisor image, program
+/// `hgatp`, and publish the table. Called from the `_start` naked asm body
+/// after `init_hext`.
+unsafe extern "C" fn init_mm() {
+    mm::init();
 }
 
 unsafe extern "C" {

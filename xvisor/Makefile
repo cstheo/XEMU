@@ -8,6 +8,9 @@
 #                       grep stdout for the trap line + post-trap banner
 #   make hext-check -> build (default features), run under QEMU, grep stdout
 #                       for the four H-ext CSR dump lines + banner
+#   make mm-check   -> build (default features), run under QEMU, grep stdout
+#                       for the banner + four hext lines + three mm lines +
+#                       cross-check hgatp_ppn == root_ppn via back-reference
 #   make fmt        -> cargo fmt --all
 #   make clippy     -> cargo clippy with -D warnings
 #   make test       -> no-op (xvisor is bin-only; host test harness lands later)
@@ -44,8 +47,20 @@ BANNER_RE      := ^xvisor: hello from HS-mode \(hartid=0, dtb=0x[0-9a-f]+\)$$
 HEXT_LOG       := /tmp/xvisor-hext.log
 HEXT_HEDELEG_RE := ^xvisor: hext hedeleg=0x0$$
 HEXT_HIDELEG_RE := ^xvisor: hext hideleg=0x444$$
-HEXT_HGATP_RE   := ^xvisor: hext hgatp=0x0$$
+# hgatp is now programmed by `xvisor-mm`'s `init` (was pinned to 0x0 in
+# `xvisor-hext`); the strict equality with `root_ppn` is asserted by
+# `mm-check` below.
+HEXT_HGATP_RE   := ^xvisor: hext hgatp=0x[0-9a-f]+$$
 HEXT_HSTATUS_RE := ^xvisor: hext hstatus=0x[0-9a-f]+$$
+
+MM_LOG          := /tmp/xvisor-mm.log
+MM_ROOT_RE      := ^xvisor: mm root_ppn=0x[0-9a-f]+$$
+MM_HGATP_PPN_RE := ^xvisor: mm hgatp_ppn=0x[0-9a-f]+$$
+MM_PTE_RE       := ^xvisor: mm pte\[gpa=0x[0-9a-f]+\]=0x[0-9a-f]+ flags=0x[0-9a-f]+$$
+# Cross-check: extract root_ppn / hgatp_ppn from the log joined into a single
+# line via `paste -sd' '`, then assert they are equal via a `grep -E` back-
+# reference. Portable across BSD and GNU grep; no awk arithmetic.
+MM_XCHECK_RE    := root_ppn=0x([0-9a-f]+) .* hgatp_ppn=0x\1
 
 build:
 	$(CARGO) build --$(MODE) --target $(TARGET)
@@ -67,6 +82,18 @@ hext-check: build
 	@grep -E '$(HEXT_HGATP_RE)' $(HEXT_LOG)
 	@grep -E '$(HEXT_HSTATUS_RE)' $(HEXT_LOG)
 
+mm-check: build
+	$(QEMU_SYSTEM) $(QEMU_FLAGS) | tee $(MM_LOG)
+	@grep -E '$(BANNER_RE)' $(MM_LOG)
+	@grep -E '$(HEXT_HEDELEG_RE)' $(MM_LOG)
+	@grep -E '$(HEXT_HIDELEG_RE)' $(MM_LOG)
+	@grep -E '$(HEXT_HGATP_RE)' $(MM_LOG)
+	@grep -E '$(HEXT_HSTATUS_RE)' $(MM_LOG)
+	@grep -E '$(MM_ROOT_RE)' $(MM_LOG)
+	@grep -E '$(MM_HGATP_PPN_RE)' $(MM_LOG)
+	@grep -E '$(MM_PTE_RE)' $(MM_LOG)
+	@paste -sd' ' $(MM_LOG) | grep -E '$(MM_XCHECK_RE)' >/dev/null
+
 fmt:
 	$(CARGO) fmt --all
 
@@ -80,4 +107,4 @@ clean:
 	$(CARGO) clean
 
 .DEFAULT_GOAL := build
-.PHONY: build run trap-test hext-check fmt clippy test clean
+.PHONY: build run trap-test hext-check mm-check fmt clippy test clean

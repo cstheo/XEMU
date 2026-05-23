@@ -1,0 +1,14 @@
+id = "mm"
+title = "add xvisor mm"
+tier = "deep"
+phase = "committed"
+iteration = 3
+max_iterations = 3
+created_at = "2026-05-22T06:05:19.920930Z"
+updated_at = "2026-05-23T07:07:36.372893Z"
+committed_at = "2026-05-23T07:07:36.372893Z"
+branch = "feat/xvisor-mm"
+worktree_path = ".ark/worktrees/feat/xvisor-mm"
+base_branch = "feat/xvisor"
+start_head = "848bf58c94d0d37e9ef2846f3e385165657f41f9"
+journal_path = ".ark/workspace/anekoique/journal-1.md"

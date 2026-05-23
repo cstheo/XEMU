@@ -11,6 +11,7 @@
 | 2 | 2026-05-19 | Add xvisor basic framework | `framework` | `feat/xvisor-framework` | <PENDING:framework> | `journal-1.md` |
 | 3 | 2026-05-20 | Add xvisor trap framework | `trap` | `feat/xvisor-trap` | <PENDING:trap> | `journal-1.md` |
 | 4 | 2026-05-21 | Add xvisor hext framework | `hext` | `feat/xvisor-hext` | <PENDING:hext> | `journal-1.md` |
+| 5 | 2026-05-23 | Add xvisor mm framework | `mm` | `feat/xvisor-mm` | <PENDING:mm> | `journal-1.md` |
 
 <!-- ARK:SESSIONS:END -->
 

@@ -92,4 +92,13 @@ pub fn dump();
 - C-15: `hext::init` / `hext::dump` are arch-local; no cross-arch `hal::hext` re-export.
 - C-16: Every new `pub` item carries a `///` doc comment; framework C-18 enforces this at build time.
 
+[**CHANGELOG**]
+
+- `2026-05-23` `xvisor-mm`: `expected::HGATP = 0` and C-5 ("`hgatp` is written
+  as zero; no G-stage translation this iteration") are superseded. `hgatp` is
+  now programmed by `xvisor-mm`'s `init` to `HGATP_MODE_SV39X4 | root_ppn`.
+  `hext-check`'s hgatp grep is widened accordingly; the strict equality
+  with `root_ppn` is asserted by `mm-check`. See
+  `specs/features/xvisor/mm/SPEC.md`.
+
 ---

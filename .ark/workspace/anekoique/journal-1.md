@@ -111,3 +111,31 @@ H-ext CSRs programmed at boot (hedeleg=0, hideleg, hgatp=0, hstatus.SPV); `make 
 | Hash | Message |
 |------|---------|
 | _(none)_ |   |
+
+## Session 5: Add xvisor mm framework
+
+**Date**: 2026-05-23
+**Slug**: mm
+**Branch**: `feat/xvisor-mm`
+**Base Branch**: `feat/xvisor`
+**Start Head**: `848bf58`
+**Closing Commit**: <PENDING:mm>
+
+### Summary
+
+Sv39x4 G-stage table identity-maps the hyp image at boot; `make mm-check` greps a back-reference to assert hgatp.PPN == root_ppn.
+
+### Main Changes
+
+| Area | Description |
+|------|-------------|
+| mm | New `hal/arch/riscv/mm/{arena,sv39x4,gstage,mod}` G-stage substrate. |
+| boot | `_start` calls `init_mm` trampoline after `init_hext`. |
+| harness | `make mm-check` tees stdout + greps 8 lines + back-reference cross-check. |
+| hext | `expected::HGATP` removed; SPEC CHANGELOG entry naming `xvisor-mm`. |
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| _(none)_ |   |

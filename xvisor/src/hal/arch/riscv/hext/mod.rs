@@ -10,8 +10,10 @@
 //!     of what a Type-1 hypervisor wants.
 //!   * `hideleg` routes VS-mode interrupts (VSSI/VSTI/VSEI = bits 2/6/10) to
 //!     the guest's own VS CSRs so VS handles its own timer / IPI / ext.
-//!   * `hgatp = 0` means "no G-stage translation"; guests will see bare GPA
-//!     until P3 lands the page-table walker.
+//!   * `hgatp` is left at reset here; the G-stage table and `hgatp.MODE`
+//!     programming are owned by `hal::arch::mm::init`, which runs immediately
+//!     after this module during boot. `dump` reads `hgatp` back, so its line
+//!     reflects whatever `mm::init` ultimately wrote.
 //!   * `hstatus.SPV = 1` means the next `sret` targets VS-mode rather than
 //!     HS-mode. The bit is set defensively now even though no `sret` runs until
 //!     P3.
@@ -36,9 +38,6 @@ pub mod expected {
     /// `hideleg`: bit 2 (VSSI) | bit 6 (VSTI) | bit 10 (VSEI).
     pub const HIDELEG: usize = (1 << 2) | (1 << 6) | (1 << 10);
 
-    /// `hgatp`: no G-stage translation this iteration.
-    pub const HGATP: usize = 0;
-
     /// `hstatus`: bit 7 (SPV) — future `sret` targets VS-mode.
     pub const HSTATUS_SPV: usize = 1 << 7;
 }
@@ -56,7 +55,6 @@ pub fn init() {
     unsafe {
         csr::write_hedeleg(expected::HEDELEG);
         csr::write_hideleg(expected::HIDELEG);
-        csr::write_hgatp(expected::HGATP);
         csr::set_hstatus_spv();
     }
 }

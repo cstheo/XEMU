@@ -47,6 +47,7 @@ pub extern "C" fn rust_main(_hartid: usize, _dtb_ptr: usize) -> ! {
         dtb_ptr
     );
     hal::arch::hext::dump();
+    hal::arch::mm::dump();
     terminate(HaltCode::Success);
 }
 
