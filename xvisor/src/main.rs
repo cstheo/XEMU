@@ -5,7 +5,7 @@
 #![deny(missing_docs)]
 #![warn(clippy::missing_docs_in_private_items)]
 
-use core::{fmt::Write, sync::atomic::Ordering};
+use core::fmt::Write;
 
 mod hal;
 mod mm;
@@ -13,42 +13,23 @@ mod sbi;
 mod vcpu;
 mod vm;
 
-use hal::{
-    arch::DTB_ADDR,
-    platform::{
-        halt::{HaltCode, terminate},
-        uart::writer,
-    },
+use hal::platform::{
+    halt::{HaltCode, terminate},
+    uart::writer,
 };
 
-/// HS-mode entry point. Called by `_start` once `tp` and `DTB_ADDR` are
-/// populated; the authoritative reads are via `hal::arch::percpu()` and
-/// `DTB_ADDR`.
+/// HS-mode entry point. Called by `_start` after BSS clearing, `tp` setup,
+/// `stvec` install, `hext::init`, and `mm::init`. Builds the default Zone
+/// (which populates the G-stage guest mapping, copies the guest blob,
+/// then `mm::install`s the table), then enters VS-mode. The trap pipe
+/// services SBI in place; the guest exits the machine via SBI SRST.
 #[unsafe(no_mangle)]
 pub extern "C" fn rust_main(_hartid: usize, _dtb_ptr: usize) -> ! {
-    let hartid = hal::arch::percpu().hartid;
-    let dtb_ptr = DTB_ADDR.load(Ordering::Acquire);
-
-    // Trap-canary demo: fire `ebreak` so the freshly installed trap entry
-    // saves the frame, the dispatcher logs the trap, and `sret` lands on
-    // the banner below. Off by default; gated by the `trap-canary` feature.
-    #[cfg(feature = "trap-canary")]
-    // SAFETY: `ebreak` is a documented HS-mode breakpoint instruction; the
-    // resulting synchronous trap is routed to `hal::arch::trap::trap_entry`,
-    // installed by `_start`, which advances `sepc` past the instruction.
-    unsafe {
-        core::arch::asm!("ebreak", options(nomem, nostack, preserves_flags));
-    }
-
-    let _ = writeln!(
-        writer(),
-        "xvisor: hello from HS-mode (hartid={}, dtb=0x{:x})",
-        hartid,
-        dtb_ptr
-    );
-    hal::arch::hext::dump();
-    hal::arch::mm::dump();
-    terminate(HaltCode::Success);
+    let mut zone = vm::zone::Zone::create_default();
+    // `run` diverges into VS-mode; control returns only via the trap pipe,
+    // and only as a tail-call to `terminate` for clean SRST. So this call
+    // is effectively the last thing rust_main does on the success path.
+    vcpu::run::run(&mut zone.vcpu);
 }
 
 /// Panic handler: print the message over UART, then exit via the SiFive-test

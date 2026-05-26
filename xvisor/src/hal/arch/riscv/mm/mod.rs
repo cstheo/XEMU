@@ -1,17 +1,19 @@
 //! G-stage memory management for the H-extension.
 //!
-//! Programs `hgatp` once during boot with a Sv39x4 table that identity-maps
-//! the hypervisor image. Validation is purely software: `dump()` walks the
-//! installed table back from HS-mode and prints the root PPN, the
-//! MODE-stripped `hgatp_ppn`, and one canary leaf PTE. The Makefile's
-//! `mm-check` target asserts the printed `hgatp_ppn` matches `root_ppn` via
-//! a `paste` + `grep -E` back-reference — no awk arithmetic.
+//! Two-phase lifecycle:
 //!
-//! G-stage applies only to VS-stage outputs (guest-physical addresses); a
-//! HS-mode load bypasses `hgatp` entirely. There is no hardware-traversal
-//! smoke signal to be had from HS-mode this iteration — the cross-check
-//! validates the *programmed* CSR state, not a live walk. Real hardware
-//! traversal lands with the `xvisor-guest` task.
+//!   1. `mm::init` (called from `boot.rs` in `_start`'s asm) constructs the
+//!      hyp-identity table in the static slot. It does *not* write `hgatp` or
+//!      `hfence.gvma` and does *not* publish the AtomicPtr.
+//!   2. `vm::zone::Zone::create_default` extends the table with the guest's RAM
+//!      mapping via `mm::map_range_4k` (operating on `table_mut_pre_publish`),
+//!      then calls `mm::install`, which writes `hgatp = HGATP_MODE_SV39X4 |
+//!      root_ppn`, issues `hfence.gvma`, and publishes the AtomicPtr. After
+//!      publication, the table is immutable.
+//!
+//! Per the guest task SPEC's CHANGELOG entry: this supersedes the prior
+//! mm SPEC C-1 / C-16 / C-17 / C-21 / C-23 framing where `init` itself
+//! published the table.
 
 pub mod arena;
 pub mod gstage;
@@ -19,30 +21,28 @@ pub mod sv39x4;
 
 use core::{
     cell::UnsafeCell,
-    fmt::Write,
     sync::atomic::{AtomicPtr, Ordering},
 };
 
 use gstage::GStageTable;
-use sv39x4::{HGATP_MODE_STRIP_MASK, HGATP_MODE_SV39X4, LeafFlags};
+use sv39x4::{HGATP_MODE_SV39X4, LeafFlags};
 
 use super::csr;
-use crate::hal::platform::uart::writer;
 
 /// Newtype wrapping the single global slot. The `unsafe impl Sync` is sound
-/// because writes are gated by the `AtomicPtr` CAS in `install` — only one
-/// hart wins, and it does so before any reader observes `TABLE` as non-null.
+/// because writes are gated by the boot-time single-writer-by-construction
+/// invariant (`init` runs once on the boot hart; `map_range_4k` runs once
+/// in `Zone::create_default`; `install` CASes from null exactly once).
 struct SlotWrapper(UnsafeCell<Option<GStageTable>>);
 
-// SAFETY: see SlotWrapper docs. Single-writer-by-construction; readers see
-// `&'static GStageTable` only after the CAS that publishes the pointer with
-// AcqRel ordering.
+// SAFETY: see SlotWrapper docs.
 unsafe impl Sync for SlotWrapper {}
 
-/// Storage for the installed table. Stays `None` until `install`.
+/// Storage for the in-construction / installed table. Stays `None` until
+/// `init` populates it.
 static SLOT: SlotWrapper = SlotWrapper(UnsafeCell::new(None));
 
-/// Published pointer to the installed table. Null before `install`.
+/// Published pointer to the installed table. Null until `install`.
 static TABLE: AtomicPtr<GStageTable> = AtomicPtr::new(core::ptr::null_mut());
 
 unsafe extern "C" {
@@ -52,11 +52,13 @@ unsafe extern "C" {
     static _hyp_end: u8;
 }
 
-/// Build the G-stage identity table for the hypervisor image, program
-/// `hgatp`, and publish the table. Called once from `boot.rs` after
-/// `hext::init`.
+/// Build the G-stage identity table for the hypervisor image and store it
+/// in the static slot. Does *not* program `hgatp`, does *not* issue
+/// `hfence.gvma`, and does *not* publish the AtomicPtr. Publication is
+/// `mm::install`'s responsibility, called from `Zone::create_default`
+/// after guest mappings are added.
 ///
-/// Panics on arena exhaustion or double-install.
+/// Panics on arena exhaustion.
 pub fn init() {
     let mut table = GStageTable::new();
 
@@ -75,39 +77,73 @@ pub fn init() {
         addr += 4096;
     }
 
-    let root_ppn = table.root_ppn();
+    // SAFETY: single-writer-by-construction; only the boot hart writes
+    // `SLOT`, and only here in `init` (pre-`map_range_4k`/pre-`install`).
+    unsafe {
+        let slot = &mut *SLOT.0.get();
+        *slot = Some(table);
+    }
+}
+
+/// 4 KiB-leaf identity-map of `[gpa_base, gpa_base + size)` to
+/// `[hpa_base, hpa_base + size)` with `flags`. Operates on the in-memory
+/// table built by `init`. Panics if called after `install` has run, or if
+/// `init` has not run.
+pub fn map_range_4k(gpa_base: usize, hpa_base: usize, size: usize, flags: LeafFlags) {
+    let t = table_mut_pre_publish().expect(
+        "xvisor: mm::map_range_4k called outside the pre-publish window (either before mm::init \
+         or after mm::install)",
+    );
+    let size = (size + 0xFFF) & !0xFFF;
+    let mut off = 0;
+    while off < size {
+        t.map_4k(gpa_base + off, hpa_base + off, flags);
+        off += 4096;
+    }
+}
+
+/// Borrow the unpublished, mutable G-stage table built by `init`. Returns
+/// `None` once `install` has run (publication is one-way). Returns `None`
+/// before `init` has run.
+pub fn table_mut_pre_publish() -> Option<&'static mut GStageTable> {
+    if !TABLE.load(Ordering::Acquire).is_null() {
+        // Already published — no more mutation.
+        return None;
+    }
+    // SAFETY: pre-publish window; the boot hart is the only writer and is
+    // currently in `Zone::create_default` between `init` and `install`.
+    unsafe { (*SLOT.0.get()).as_mut() }
+}
+
+/// Program `hgatp`, fence the G-stage TLB, and publish the table. After
+/// this returns, [`table_mut_pre_publish`] returns `None` and [`table`]
+/// returns the published reference. Panics if called twice.
+pub fn install() {
+    // SAFETY: single-writer-by-construction; we're in the boot path.
+    let table_ref: &'static mut GStageTable = unsafe {
+        (*SLOT.0.get())
+            .as_mut()
+            .expect("xvisor: mm::install called before mm::init")
+    };
+
+    let root_ppn = table_ref.root_ppn();
 
     // SAFETY: writing `hgatp` requires the H-extension; presence is
-    // guaranteed by the OpenSBI handoff (see hext SPEC C-4) and already
-    // exercised by `hext::init`. The constructed table's root is 16 KiB-
-    // aligned per Sv39x4 (arena C-12 + sv39x4 C-2), so the low two PPN bits
-    // are zero. `hfence.gvma` flushes any stale G-stage TLB state before the
-    // table is published (C-23).
+    // guaranteed by the OpenSBI handoff (hext SPEC C-4) and already
+    // exercised by `hext::init`. The root is 16 KiB-aligned per
+    // arena/sv39x4 invariants.
     unsafe {
         csr::write_hgatp(HGATP_MODE_SV39X4 | root_ppn);
-        // `hfence.gvma x0, x0` (`HFENCE.GVMA` with both rs1 and rs2 = x0) flushes
-        // the entire G-stage TLB. Encoded numerically so the assembler does not
-        // need an H-extension target feature enabled — the project builds for
-        // bare `rv64gc`, where the mnemonic is unrecognized.
+        // `hfence.gvma x0, x0` flushes the entire G-stage TLB. Numeric
+        // encoding so the bare-`rv64gc` assembler accepts it without the
+        // H-extension target feature.
         // Encoding: 0110001 00000 00000 000 00000 1110011 = 0x62000073.
         core::arch::asm!(".4byte 0x62000073", options(nostack, preserves_flags));
     }
 
-    install(table);
-}
-
-/// Move the constructed table into the global slot. Safe — the write is
-/// gated by an `AtomicPtr::compare_exchange` from null. Panics if the slot
-/// is already installed.
-pub fn install(table: GStageTable) {
-    // SAFETY: only one caller wins the CAS below; that caller is the only
-    // writer to `SLOT` (single-writer-by-construction), and the `SLOT` write
-    // happens-before the CAS publish via AcqRel.
-    let ptr: *mut GStageTable = unsafe {
-        let slot = &mut *SLOT.0.get();
-        *slot = Some(table);
-        slot.as_mut().expect("just wrote Some") as *mut GStageTable
-    };
+    // Publish the AtomicPtr last; from this point on, `table_mut_pre_publish`
+    // returns None and `table` returns the immutable view.
+    let ptr: *mut GStageTable = table_ref as *mut GStageTable;
     TABLE
         .compare_exchange(
             core::ptr::null_mut(),
@@ -125,45 +161,8 @@ pub fn table() -> Option<&'static GStageTable> {
         None
     } else {
         // SAFETY: once `TABLE` is non-null, the pointee lives for `'static`
-        // (it points into `SLOT`, which is itself `'static`) and is never
-        // freed or mutated again (single-writer-by-construction; `SLOT`
-        // is written only in `install`, and only once thanks to the CAS).
+        // (it points into `SLOT`, itself `'static`) and is never mutated
+        // again (publication is one-way).
         Some(unsafe { &*p })
     }
-}
-
-/// Dump the programmed G-stage CSR state and one canary leaf PTE as three
-/// UART lines for verification. Format:
-///
-///   * `xvisor: mm root_ppn=0x<hex>`
-///   * `xvisor: mm hgatp_ppn=0x<hex>`
-///   * `xvisor: mm pte[gpa=0x80200000]=0x<hex> flags=0x<hex>`
-///
-/// `mm-check` asserts the first two lines carry identical hex sequences via
-/// a `paste -sd' ' | grep -E '... \1'` back-reference.
-pub fn dump() {
-    // SAFETY: reading `hgatp` requires the H-extension; already exercised by
-    // `hext::init`.
-    let hgatp = unsafe { csr::read_hgatp() };
-    let hgatp_ppn = hgatp & HGATP_MODE_STRIP_MASK;
-
-    let canary_gpa: usize = 0x8020_0000;
-    let pte = table()
-        .map(|t| t.walk(canary_gpa))
-        .unwrap_or(sv39x4::Pte(0));
-
-    let mut w = writer();
-    let _ = writeln!(
-        w,
-        "xvisor: mm root_ppn=0x{:x}",
-        table().map(|t| t.root_ppn()).unwrap_or(0),
-    );
-    let _ = writeln!(w, "xvisor: mm hgatp_ppn=0x{:x}", hgatp_ppn);
-    let _ = writeln!(
-        w,
-        "xvisor: mm pte[gpa=0x{:x}]=0x{:x} flags=0x{:x}",
-        canary_gpa,
-        pte.0,
-        pte.flags(),
-    );
 }

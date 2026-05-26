@@ -2,6 +2,11 @@
 //! H-extension setup module. CSRs are addressed by numeric encoding rather
 //! than assembler mnemonic so the asm bodies stay portable across LLVM
 //! toolchain versions that don't recognize the H-ext CSR names.
+//!
+//! The `read_*` companions of each `write_*` are kept symmetric with their
+//! sibling writers so future debugging / dump paths have them available;
+//! they are dead-code today.
+#![allow(dead_code)]
 
 /// Write `stvec` (S-mode trap vector base address).
 ///
@@ -181,6 +186,246 @@ pub unsafe fn set_hstatus_spv() {
         core::arch::asm!(
             "csrrs x0, 0x600, {}",
             in(reg) 1usize << 7,
+            options(nomem, nostack, preserves_flags),
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------
+// VS-mode + H-extension entry-state CSRs used by the guest task's VM_ENTRY.
+// All require the H-extension; the caller is responsible for ensuring it.
+// CSR numeric encodings (RISC-V Privileged Spec Appendix A H-ext):
+//   0x600 hstatus       0x604 hcounteren    0x605 htimedelta    0x645 hvip
+//   0x200 vsstatus      0x205 vstvec        0x240 vsscratch
+//   0x241 vsepc         0x242 vscause       0x243 vstval        0x280 vsatp
+// ---------------------------------------------------------------------------
+
+/// Write `hstatus` (CSR 0x600). VS-mode entry sets `SPV=1` + `SPVP=1`.
+///
+/// # Safety
+///
+/// Requires the H-extension; absent H-ext, the write traps as
+/// illegal-instruction.
+#[inline]
+pub unsafe fn write_hstatus(value: usize) {
+    // SAFETY: caller guarantees H-ext is present.
+    unsafe {
+        core::arch::asm!(
+            "csrw 0x600, {}",
+            in(reg) value,
+            options(nomem, nostack, preserves_flags),
+        );
+    }
+}
+
+/// Write `hcounteren` (CSR 0x606). Bit 1 (`TM`) exposes the `time` CSR to
+/// VS-mode without trapping.
+///
+/// # Safety
+///
+/// Requires the H-extension; absent H-ext, the write traps as
+/// illegal-instruction.
+#[inline]
+pub unsafe fn write_hcounteren(value: usize) {
+    // SAFETY: caller guarantees H-ext is present.
+    unsafe {
+        // 0x606 = hcounteren
+        core::arch::asm!(
+            "csrw 0x606, {}",
+            in(reg) value,
+            options(nomem, nostack, preserves_flags),
+        );
+    }
+}
+
+/// Read `hcounteren` (CSR 0x606).
+///
+/// # Safety
+///
+/// Requires the H-extension; absent H-ext, the read traps as
+/// illegal-instruction.
+#[inline]
+pub unsafe fn read_hcounteren() -> usize {
+    let value: usize;
+    // SAFETY: caller guarantees H-ext is present; reading is side-effect-free.
+    unsafe {
+        core::arch::asm!(
+            "csrr {}, 0x606",
+            out(reg) value,
+            options(nomem, nostack, preserves_flags),
+        );
+    }
+    value
+}
+
+/// Write `htimedelta` (CSR 0x605). Adjusts the offset between guest `time`
+/// reads and host `time`.
+///
+/// # Safety
+///
+/// Requires the H-extension; absent H-ext, the write traps as
+/// illegal-instruction.
+#[inline]
+pub unsafe fn write_htimedelta(value: usize) {
+    // SAFETY: caller guarantees H-ext is present.
+    unsafe {
+        // 0x605 = htimedelta
+        core::arch::asm!(
+            "csrw 0x605, {}",
+            in(reg) value,
+            options(nomem, nostack, preserves_flags),
+        );
+    }
+}
+
+/// Write `hvip` (CSR 0x645). Used to inject VS-mode interrupts (out of scope
+/// this iteration; zeroed on entry).
+///
+/// # Safety
+///
+/// Requires the H-extension; absent H-ext, the write traps as
+/// illegal-instruction.
+#[inline]
+pub unsafe fn write_hvip(value: usize) {
+    // SAFETY: caller guarantees H-ext is present.
+    unsafe {
+        // 0x645 = hvip
+        core::arch::asm!(
+            "csrw 0x645, {}",
+            in(reg) value,
+            options(nomem, nostack, preserves_flags),
+        );
+    }
+}
+
+/// Write `vsstatus` (CSR 0x200). VS-mode status register seen by the guest.
+///
+/// # Safety
+///
+/// Requires the H-extension; absent H-ext, the write traps as
+/// illegal-instruction.
+#[inline]
+pub unsafe fn write_vsstatus(value: usize) {
+    // SAFETY: caller guarantees H-ext is present.
+    unsafe {
+        // 0x200 = vsstatus
+        core::arch::asm!(
+            "csrw 0x200, {}",
+            in(reg) value,
+            options(nomem, nostack, preserves_flags),
+        );
+    }
+}
+
+/// Write `vstvec` (CSR 0x205). Guest trap-vector base address.
+///
+/// # Safety
+///
+/// Requires the H-extension; absent H-ext, the write traps as
+/// illegal-instruction.
+#[inline]
+pub unsafe fn write_vstvec(value: usize) {
+    // SAFETY: caller guarantees H-ext is present.
+    unsafe {
+        // 0x205 = vstvec
+        core::arch::asm!(
+            "csrw 0x205, {}",
+            in(reg) value,
+            options(nomem, nostack, preserves_flags),
+        );
+    }
+}
+
+/// Write `vsscratch` (CSR 0x240).
+///
+/// # Safety
+///
+/// Requires the H-extension; absent H-ext, the write traps as
+/// illegal-instruction.
+#[inline]
+pub unsafe fn write_vsscratch(value: usize) {
+    // SAFETY: caller guarantees H-ext is present.
+    unsafe {
+        // 0x240 = vsscratch
+        core::arch::asm!(
+            "csrw 0x240, {}",
+            in(reg) value,
+            options(nomem, nostack, preserves_flags),
+        );
+    }
+}
+
+/// Write `vsepc` (CSR 0x241).
+///
+/// # Safety
+///
+/// Requires the H-extension; absent H-ext, the write traps as
+/// illegal-instruction.
+#[inline]
+pub unsafe fn write_vsepc(value: usize) {
+    // SAFETY: caller guarantees H-ext is present.
+    unsafe {
+        // 0x241 = vsepc
+        core::arch::asm!(
+            "csrw 0x241, {}",
+            in(reg) value,
+            options(nomem, nostack, preserves_flags),
+        );
+    }
+}
+
+/// Write `vscause` (CSR 0x242).
+///
+/// # Safety
+///
+/// Requires the H-extension; absent H-ext, the write traps as
+/// illegal-instruction.
+#[inline]
+pub unsafe fn write_vscause(value: usize) {
+    // SAFETY: caller guarantees H-ext is present.
+    unsafe {
+        // 0x242 = vscause
+        core::arch::asm!(
+            "csrw 0x242, {}",
+            in(reg) value,
+            options(nomem, nostack, preserves_flags),
+        );
+    }
+}
+
+/// Write `vstval` (CSR 0x243).
+///
+/// # Safety
+///
+/// Requires the H-extension; absent H-ext, the write traps as
+/// illegal-instruction.
+#[inline]
+pub unsafe fn write_vstval(value: usize) {
+    // SAFETY: caller guarantees H-ext is present.
+    unsafe {
+        // 0x243 = vstval
+        core::arch::asm!(
+            "csrw 0x243, {}",
+            in(reg) value,
+            options(nomem, nostack, preserves_flags),
+        );
+    }
+}
+
+/// Write `vsatp` (CSR 0x280). Zero == no VS-stage translation.
+///
+/// # Safety
+///
+/// Requires the H-extension; absent H-ext, the write traps as
+/// illegal-instruction.
+#[inline]
+pub unsafe fn write_vsatp(value: usize) {
+    // SAFETY: caller guarantees H-ext is present.
+    unsafe {
+        // 0x280 = vsatp
+        core::arch::asm!(
+            "csrw 0x280, {}",
+            in(reg) value,
             options(nomem, nostack, preserves_flags),
         );
     }

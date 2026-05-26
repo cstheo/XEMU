@@ -15,6 +15,10 @@ pub enum Cause {
 /// Synchronous-exception cause code emitted by `ebreak` in HS-mode.
 pub const EXCEPTION_BREAKPOINT: usize = 3;
 
+/// Synchronous-exception cause code for an `ecall` from VS-mode (guest SBI
+/// call). Per RISC-V Privileged Spec, table 8.6 of the H-extension chapter.
+pub const EXCEPTION_VS_ECALL: usize = 10;
+
 /// Mask for the interrupt-vs-exception selector bit of `scause`
 /// (top bit on the running XLEN).
 const INTERRUPT_BIT: usize = 1 << (usize::BITS - 1);

@@ -1,0 +1,16 @@
+# Architecture identifier.
+arch = "riscv64"                    # str
+# Platform identifier.
+platform = "xvisor-guest"           # str
+
+#
+# Platform configs
+#
+[plat]
+kernel-base = 0x80200000      # uint
+mem-size = 0x800000            # uint
+
+#
+# Device specifications
+#
+[devices]

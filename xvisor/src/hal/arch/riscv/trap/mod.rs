@@ -21,7 +21,7 @@ use crate::hal::platform::{
 };
 
 pub mod cause;
-use cause::{Cause, EXCEPTION_BREAKPOINT, classify};
+use cause::{Cause, EXCEPTION_BREAKPOINT, EXCEPTION_VS_ECALL, classify};
 
 core::arch::global_asm!(include_str!("trap.S"));
 
@@ -59,24 +59,41 @@ const _: () = assert!(offset_of!(TrapFrame, sstatus) == 35 * 8);
 
 /// Rust trap dispatcher invoked by `trap_entry` with `a0 = &mut TrapFrame`.
 ///
-/// Logs the trap, recovers from `ebreak` by advancing `sepc` past the
-/// instruction, and halts the machine on any other cause (this iteration
-/// services synchronous breakpoints only).
+/// Routes by `scause`:
+///   * `Exception(VS_ECALL)` — guest SBI call → forward to `sbi::dispatch`
+///     operating on the TrapFrame's a0..a7 slots; the entry restores into the
+///     guest with `a0/a1 = SbiRet` and `sepc += 4`.
+///   * `Exception(BREAKPOINT)` — HS-mode `ebreak` → advance `sepc` past the
+///     instruction.
+///   * anything else — log and halt.
 #[unsafe(no_mangle)]
 pub extern "C" fn trap_handler(frame: &mut TrapFrame) {
-    let _ = writeln!(
-        writer(),
-        "xvisor: trap cause=0x{:x} sepc=0x{:x} stval=0x{:x}",
-        frame.scause,
-        frame.sepc,
-        frame.stval,
-    );
-
     match classify(frame.scause) {
+        Cause::Exception(EXCEPTION_VS_ECALL) => {
+            let eid = frame.regs[17]; // a7
+            let fid = frame.regs[16]; // a6
+            crate::sbi::dispatch_frame(frame, eid, fid);
+        }
         Cause::Exception(EXCEPTION_BREAKPOINT) => {
+            let _ = writeln!(
+                writer(),
+                "xvisor: trap cause=0x{:x} sepc=0x{:x} stval=0x{:x}",
+                frame.scause,
+                frame.sepc,
+                frame.stval,
+            );
             frame.sepc = frame.sepc.wrapping_add(instruction_width(frame.sepc));
         }
-        _ => terminate(HaltCode::Failure),
+        _ => {
+            let _ = writeln!(
+                writer(),
+                "xvisor: vmexit unhandled cause=0x{:x} sepc=0x{:x} stval=0x{:x}",
+                frame.scause,
+                frame.sepc,
+                frame.stval,
+            );
+            terminate(HaltCode::Failure)
+        }
     }
 }
 

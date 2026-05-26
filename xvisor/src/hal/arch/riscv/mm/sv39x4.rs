@@ -121,6 +121,7 @@ impl Pte {
 
     /// The flag mask covering `V|R|W|X|U|A|D` (low byte minus G/RSW).
     #[inline]
+    #[allow(dead_code)] // used by mm::dump (deleted) and future debug paths
     pub const fn flags(self) -> usize {
         self.0 & 0xFF
     }

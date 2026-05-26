@@ -1,6 +1,6 @@
 use std::{io::Result, path::Path};
 
-const BUILTIN_PLATFORMS: &[&str] = &["xemu", "riscv64-qemu-virt"];
+const BUILTIN_PLATFORMS: &[&str] = &["xemu", "riscv64-qemu-virt", "xvisor-guest"];
 
 fn make_cfg_values(str_list: &[&str]) -> String {
     str_list

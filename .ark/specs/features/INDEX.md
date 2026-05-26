@@ -12,7 +12,7 @@ The table below is managed by `ark agent spec register` — new rows appear when
 | `xemu/INDEX.md`      | RISC-V emulator: ISA, CSRs, MMU, devices, difftest, perf.              | 2026-05-11 |
 | `xlib/SPEC.md`       | Freestanding C library for xam-built guests (string / format / stdio). | 2026-05-11 |
 | `port-to-ark/SPEC.md`| Port project workflow to Ark.                                          | 2026-05-11 |
-| `xvisor/INDEX.md` | add xvisor mm | 2026-05-23 from task `mm` |
+| `xvisor/INDEX.md` | add xvisor guest | 2026-05-26 from task `guest` |
 
 <!-- ARK:FEATURES:END -->
 

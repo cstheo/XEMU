@@ -13,5 +13,6 @@ are auto-maintained.
 | `trap` | add xvisor trap | 2026-05-20 from task `trap` |
 | `hext` | add xvisor hext | 2026-05-21 from task `hext` |
 | `mm` | add xvisor mm | 2026-05-23 from task `mm` |
+| `guest` | add xvisor guest | 2026-05-26 from task `guest` |
 
 <!-- ARK:FEATURES:END -->

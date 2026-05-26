@@ -18,10 +18,7 @@
 //!     HS-mode. The bit is set defensively now even though no `sret` runs until
 //!     P3.
 
-use core::fmt::Write;
-
 use super::csr;
-use crate::hal::platform::uart::writer;
 
 // Pin the SPV constant: `set_hstatus_spv` hardcodes `1 << 7` for SPEC C-6,
 // and this static check guarantees `expected::HSTATUS_SPV` agrees with that
@@ -57,32 +54,4 @@ pub fn init() {
         csr::write_hideleg(expected::HIDELEG);
         csr::set_hstatus_spv();
     }
-}
-
-/// Dump the programmed H-ext CSRs as four UART lines for verification.
-/// Format: `xvisor: hext <csr>=0x<hex>`. Called from `rust_main` after the
-/// banner.
-///
-/// Note: under `trap-canary`, the dispatcher's `sret` between `init` and `dump`
-/// clears `hstatus.SPV` (RISC-V H-ext semantics: SRET from HS-mode zeros SPV),
-/// so the `make trap-test` dump shows the bit cleared. `make hext-check` takes
-/// no traps, so SPV survives and the dump shows it set.
-pub fn dump() {
-    // SAFETY: each read requires the H-extension. By the time `dump` runs,
-    // `init` has already exercised the same CSRs successfully, so the H-ext
-    // precondition holds.
-    let (hedeleg, hideleg, hgatp, hstatus) = unsafe {
-        (
-            csr::read_hedeleg(),
-            csr::read_hideleg(),
-            csr::read_hgatp(),
-            csr::read_hstatus(),
-        )
-    };
-
-    let mut w = writer();
-    let _ = writeln!(w, "xvisor: hext hedeleg=0x{:x}", hedeleg);
-    let _ = writeln!(w, "xvisor: hext hideleg=0x{:x}", hideleg);
-    let _ = writeln!(w, "xvisor: hext hgatp=0x{:x}", hgatp);
-    let _ = writeln!(w, "xvisor: hext hstatus=0x{:x}", hstatus);
 }

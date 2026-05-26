@@ -1,0 +1,14 @@
+id = "guest"
+title = "add xvisor guest"
+tier = "deep"
+phase = "committed"
+iteration = 2
+max_iterations = 3
+created_at = "2026-05-24T07:23:56.578044Z"
+updated_at = "2026-05-26T04:55:20.674713Z"
+committed_at = "2026-05-26T04:55:20.674713Z"
+branch = "feat/xvisor-guest"
+worktree_path = ".ark/worktrees/feat/xvisor-guest"
+base_branch = "feat/xvisor"
+start_head = "6e487bb043b8aadab11068be65541b107d9485c7"
+journal_path = ".ark/workspace/anekoique/journal-1.md"

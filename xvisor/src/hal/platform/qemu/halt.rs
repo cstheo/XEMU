@@ -7,6 +7,7 @@ use super::SIFIVE_TEST_BASE;
 
 /// Halt exit code carried into the SiFive-test finisher.
 #[repr(i32)]
+#[allow(dead_code)] // Success kept symmetric with Failure for vocabulary
 pub enum HaltCode {
     /// Clean shutdown: QEMU exits with status 0.
     Success = 0,

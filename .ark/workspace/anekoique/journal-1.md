@@ -139,3 +139,31 @@ Sv39x4 G-stage table identity-maps the hyp image at boot; `make mm-check` greps 
 | Hash | Message |
 |------|---------|
 | _(none)_ |   |
+
+## Session 6: Add xvisor-guest platform + first VS-mode entry
+
+**Date**: 2026-05-26
+**Slug**: guest
+**Branch**: `feat/xvisor-guest`
+**Base Branch**: `feat/xvisor`
+**Start Head**: `6e487bb`
+**Closing Commit**: <PENDING:guest>
+
+### Summary
+
+xvisor becomes a hypervisor: VS-mode guests enter via `sret`, ecall round-trips through HS-mode SBI dispatch, xkernels tests run under PLATFORM=xvisor-guest.
+
+### Main Changes
+
+| Area | Description |
+|------|-------------|
+| xam/xvisor-guest | New HAL platform; S-mode trap + SBI putchar/timer/SRST routes. |
+| vcpu/vm | One-shot `run(&mut VCpu) -> !` bootstrap into VS-mode; static `GUEST_RAM`. |
+| mm | Publish split: `init` builds, `install` writes hgatp + hfence + CAS publish. |
+| build | xemu-style Makefile + `X_GUEST=` env entry; legacy check/test targets removed. |
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| _(none)_ |   |

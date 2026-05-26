@@ -58,6 +58,7 @@ pub static mut PER_CPU: [PerCpu; MAX_HARTS] = [const { PerCpu::new() }; MAX_HART
 /// `tp` must have been set by `_start` to point inside `PER_CPU` before any
 /// caller invokes this. Once set, `tp` is never reassigned at runtime.
 #[inline]
+#[allow(dead_code)] // vocabulary for future multi-hart bring-up
 pub fn percpu() -> &'static PerCpu {
     let tp: usize;
     // SAFETY: reading `tp` is side-effect-free; the value is established by

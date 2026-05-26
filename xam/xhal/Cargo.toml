@@ -10,6 +10,11 @@ cfg-if = "1.0"
 
 xconfig = { path = "../xconfig" }
 
+# SBI runtime — only needed by the `xvisor-guest` platform. Conditional on
+# the RISC-V target so loongarch builds don't pull in unused riscv code.
+[target.'cfg(target_arch = "riscv64")'.dependencies]
+sbi-rt = { version = "0.0.4", features = ["legacy"] }
+
 [lib]
 crate-type = ["rlib", "staticlib"]
 

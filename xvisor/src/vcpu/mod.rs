@@ -1,2 +1,4 @@
-//! vCPU register file and run loop. Empty pending the first `sret`-into-guest
-//! implementation.
+//! vCPU register file and entry into VS-mode.
+
+pub mod context;
+pub mod run;
