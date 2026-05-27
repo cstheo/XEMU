@@ -430,3 +430,79 @@ pub unsafe fn write_vsatp(value: usize) {
         );
     }
 }
+
+// ---------------------------------------------------------------------------
+// Sstc + henvcfg additions (P4 sbi task).
+//   0x60A henvcfg       — bit 63 (STCE) enables vstimecmp for VS-mode.
+//   0x24D vstimecmp     — VS-mode supervisor timer compare register; the
+//                          hardware uses (time + htimedelta) >= vstimecmp
+//                          to set hvip.VSTIP automatically.
+// References:
+//   - RISC-V Sstc Extension v1.0 (ratified 2021-10-13), §"CSR layout".
+//   - RISC-V Privileged Spec, Hypervisor chapter, henvcfg definition.
+// ---------------------------------------------------------------------------
+
+/// Write `henvcfg` (CSR 0x60A). Bit 63 (`STCE`) enables `vstimecmp` access
+/// for VS-mode; this is the gate the sbi task panics on if the bit cannot
+/// be set.
+///
+/// # Safety
+///
+/// Requires the H-extension; absent H-ext, the write traps as
+/// illegal-instruction.
+#[inline]
+pub unsafe fn write_henvcfg(value: usize) {
+    // SAFETY: caller guarantees H-ext is present.
+    unsafe {
+        // 0x60A = henvcfg
+        core::arch::asm!(
+            "csrw 0x60a, {}",
+            in(reg) value,
+            options(nomem, nostack, preserves_flags),
+        );
+    }
+}
+
+/// Read `henvcfg` (CSR 0x60A). Used to probe Sstc availability after a
+/// `write_henvcfg(STCE=1)`.
+///
+/// # Safety
+///
+/// Requires the H-extension; absent H-ext, the read traps as
+/// illegal-instruction.
+#[inline]
+pub unsafe fn read_henvcfg() -> usize {
+    let value: usize;
+    // SAFETY: caller guarantees H-ext is present; reading is side-effect-free.
+    unsafe {
+        // 0x60A = henvcfg
+        core::arch::asm!(
+            "csrr {}, 0x60a",
+            out(reg) value,
+            options(nomem, nostack, preserves_flags),
+        );
+    }
+    value
+}
+
+/// Write `vstimecmp` (CSR 0x24D). The Sstc-backed VS-mode timer-compare
+/// register; the hardware compares `(time + htimedelta) >= vstimecmp` and
+/// sets `hvip.VSTIP` automatically, so no per-tick VM-exit is needed.
+///
+/// # Safety
+///
+/// Requires the H-extension AND `menvcfg.STCE = 1` (set by OpenSBI) AND
+/// `henvcfg.STCE = 1` (set by `hext::init`). Absent any of these, the
+/// write traps.
+#[inline]
+pub unsafe fn write_vstimecmp(value: usize) {
+    // SAFETY: caller has run `hext::init` which gates STCE writability.
+    unsafe {
+        // 0x24D = vstimecmp
+        core::arch::asm!(
+            "csrw 0x24d, {}",
+            in(reg) value,
+            options(nomem, nostack, preserves_flags),
+        );
+    }
+}

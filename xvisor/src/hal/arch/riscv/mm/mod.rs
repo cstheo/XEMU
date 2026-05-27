@@ -25,7 +25,7 @@ use core::{
 };
 
 use gstage::GStageTable;
-use sv39x4::{HGATP_MODE_SV39X4, LeafFlags};
+use sv39x4::{HGATP_MODE_SV39X4, LeafFlags, PTE_R, PTE_W};
 
 use super::csr;
 
@@ -165,4 +165,40 @@ pub fn table() -> Option<&'static GStageTable> {
         // again (publication is one-way).
         Some(unsafe { &*p })
     }
+}
+
+/// Reason a G-stage walk did not yield a usable HPA. The discriminants line
+/// up with SBI error codes consumers commonly map to: `Unmapped` and
+/// `WriteDenied` both collapse to `SBI_ERR_INVALID_PARAM` in DBCN today;
+/// future extensions may discriminate (e.g. `WriteDenied` → `SBI_ERR_DENIED`).
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum GpaWalkError {
+    /// No valid mapping for the GPA at one of the three Sv39x4 levels.
+    Unmapped,
+    /// Leaf is mapped but lacks Read permission.
+    ReadDenied,
+    /// Leaf is mapped but lacks Write permission and the caller asked for W.
+    WriteDenied,
+}
+
+/// Translate a guest physical address to its host physical address by
+/// walking the currently-published G-stage table. Returns `Err(Unmapped)`
+/// on any invalid walk step or missing leaf, `Err(ReadDenied)` when the
+/// leaf has no R, `Err(WriteDenied)` when `need_write && !leaf.W`, and
+/// `Ok(hpa)` otherwise. Pure read; safe to call from any HS-mode context
+/// after `mm::install`.
+pub fn gpa_to_hpa(gpa: usize, need_write: bool) -> Result<usize, GpaWalkError> {
+    let tbl = table().ok_or(GpaWalkError::Unmapped)?;
+    let pte = tbl.walk(gpa);
+    if !pte.is_valid() || !pte.is_leaf() {
+        return Err(GpaWalkError::Unmapped);
+    }
+    let flags = pte.flags();
+    if flags & PTE_R == 0 {
+        return Err(GpaWalkError::ReadDenied);
+    }
+    if need_write && flags & PTE_W == 0 {
+        return Err(GpaWalkError::WriteDenied);
+    }
+    Ok((pte.ppn() << 12) | (gpa & 0xFFF))
 }

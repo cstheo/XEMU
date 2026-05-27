@@ -37,6 +37,14 @@ pub mod expected {
 
     /// `hstatus`: bit 7 (SPV) — future `sret` targets VS-mode.
     pub const HSTATUS_SPV: usize = 1 << 7;
+
+    /// `henvcfg.STCE` bit position (bit 63). Setting this bit lets the
+    /// guest's VS-mode access to `stimecmp` redirect to `vstimecmp` and
+    /// the hardware deliver `hvip.VSTIP` automatically from
+    /// `(time + htimedelta) >= vstimecmp`. Per RISC-V Sstc v1.0 §"Behaviour
+    /// table". WARL: reads back 0 if Sstc not implemented or `menvcfg.STCE
+    /// = 0` (M-mode gates HS access).
+    pub const HENVCFG_STCE: usize = 1usize << 63;
 }
 
 /// Program the H-ext CSRs into hypervisor posture. Called from `boot.rs`
@@ -45,6 +53,11 @@ pub mod expected {
 /// Missing H-extension support (`-cpu rv64,h=true` not passed to QEMU)
 /// surfaces here as an illegal-instruction trap on the first `csrw` —
 /// the trap dispatcher logs `cause=0x2` and halts via `terminate(Failure)`.
+///
+/// Also enables Sstc (`henvcfg.STCE = 1`) and panics if the bit is not
+/// writable — i.e. the host SBI did not set `menvcfg.STCE = 1` or the
+/// CPU does not implement Sstc. This is the sbi task's boot-time
+/// precondition for the Time extension's `vstimecmp` path.
 pub fn init() {
     // SAFETY: each write requires the H-extension. We rely on the OpenSBI
     // handoff (framework SPEC C-4) for presence; failure mode is a visible
@@ -53,5 +66,16 @@ pub fn init() {
         csr::write_hedeleg(expected::HEDELEG);
         csr::write_hideleg(expected::HIDELEG);
         csr::set_hstatus_spv();
+
+        // Enable Sstc for VS-mode. OR-in STCE so we don't clobber any other
+        // henvcfg bits OpenSBI may have set; read back and panic if WARL
+        // pinned the bit at 0.
+        let prev = csr::read_henvcfg();
+        csr::write_henvcfg(prev | expected::HENVCFG_STCE);
+        let readback = csr::read_henvcfg();
+        assert!(
+            readback & expected::HENVCFG_STCE != 0,
+            "xvisor requires Sstc (henvcfg.STCE writable)"
+        );
     }
 }

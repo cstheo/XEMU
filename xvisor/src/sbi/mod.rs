@@ -1,202 +1,261 @@
-//! SBI ecall dispatch from VS-mode guest into HS-mode hypervisor.
+//! SBI v2.0 dispatch from VS-mode guest into HS-mode hypervisor.
 //!
 //! The guest issues `ecall` from VS-mode; the trap pipe routes
-//! `scause = Exception(10)` here. We read the SBI ABI registers
-//! (`a7 = eid`, `a6 = fid`, `a0..a5 = args`), service the call, write the
-//! return into `a0/a1` (the `SbiRet { error, value }` pair), and advance
-//! `sepc += 4`.
+//! `scause = Exception(VS_ECALL)` here. We read the ABI registers
+//! (`a7 = eid`, `a6 = fid`, `a0..a5 = args`), service the call via the
+//! per-EID modules listed below, write the `SbiRet { error, value }`
+//! pair into `regs[10]`/`regs[11]`, and advance `sepc += 4`.
 //!
-//! Surface (5 EIDs, per the guest task SPEC C-16):
-//!   * BASE (0x10) FIDs {0, 3, 4, 5, 6}
-//!   * TIME (0x54494D45) FID 0
-//!   * LEGACY_CONSOLE_PUTCHAR (0x01)
-//!   * LEGACY_SET_TIMER (0x00)
-//!   * SRST (0x53525354) FID 0
+//! Surface (9 EIDs):
+//!   * BASE   (0x10)        — base.rs        spec/impl/probe metadata
+//!   * TIME   (0x54494D45)  — time.rs        Sstc-backed vstimecmp
+//!   * IPI    (0x735049)    — ipi.rs         single-hart no-op
+//!   * RFENCE (0x52464E43)  — rfence.rs      single-hart local fence
+//!   * HSM    (0x48534D)    — hsm.rs         single-hart STARTED only
+//!   * SRST   (0x53525354)  — srst.rs        forward to host SBI shutdown
+//!   * DBCN   (0x4442434E)  — dbcn.rs        v2.0 console with G-stage walk
+//!   * LEGACY set_timer (0x00) — legacy_set_timer.rs   → time::set_timer
+//!   * LEGACY console_putchar (0x01) — legacy_console_putchar.rs → host putchar
 //!
-//! All forwardable calls pass through to the host SBI via `sbi_rt`. Unknown
-//! EIDs return `SbiRet { error: -2 (NOT_SUPPORTED), value: 0 }`.
+//! Unknown EIDs and unknown FIDs within a known EID return
+//! `SbiRet { error: -2 (NOT_SUPPORTED), value: 0 }` per SBI v2.0
+//! §"Binary Encoding", with a deduped diagnostic line emitted on first
+//! occurrence so P5 Linux bring-up surfaces missing calls visibly.
 
-use sbi_rt::{NoReason, Shutdown};
+pub mod base;
+pub mod dbcn;
+pub mod hsm;
+pub mod ipi;
+pub mod legacy_console_putchar;
+pub mod legacy_set_timer;
+pub mod rfence;
+pub mod srst;
+pub mod time;
 
-use crate::{hal::arch::trap::TrapFrame, vcpu::context::VCpu};
+use core::{cell::UnsafeCell, fmt::Write};
 
-/// SBI v2.0 not-supported error code.
-const SBI_ERR_NOT_SUPPORTED: usize = (-2isize) as usize;
+use crate::hal::{arch::trap::TrapFrame, platform::uart};
 
-/// SBI v2.0 success code.
-const SBI_SUCCESS: usize = 0;
+// Standard SBI error codes (signed long, two's-complement cast to usize).
+// Source: `riscv-non-isa/riscv-sbi-doc` `src/binary-encoding.adoc`
+// §"Standard SBI Errors".
 
-/// SBI specification version returned by `base.get_spec_version`.
-/// `0x02000000` == major 2, minor 0.
-const SBI_SPEC_VERSION_V2_0: usize = 0x0200_0000;
+/// `SBI_SUCCESS = 0`.
+pub const SBI_SUCCESS: usize = 0;
+/// `SBI_ERR_FAILED = -1`.
+pub const SBI_ERR_FAILED: usize = (-1isize) as usize;
+/// `SBI_ERR_NOT_SUPPORTED = -2` — unknown EID or unsupported FID.
+pub const SBI_ERR_NOT_SUPPORTED: usize = (-2isize) as usize;
+/// `SBI_ERR_INVALID_PARAM = -3`.
+pub const SBI_ERR_INVALID_PARAM: usize = (-3isize) as usize;
+/// `SBI_ERR_ALREADY_AVAILABLE = -6` — used by HSM `hart_start` when target
+/// is already STARTED.
+pub const SBI_ERR_ALREADY_AVAILABLE: usize = (-6isize) as usize;
 
-/// SBI base extension EID (v0.2+).
-const EID_BASE: usize = 0x10;
-/// SBI timer extension EID (v0.2+).
-const EID_TIME: usize = 0x5449_4D45;
-/// SBI system-reset extension EID.
-const EID_SRST: usize = 0x5352_5354;
-/// Legacy `set_timer` EID (deprecated; still serviced for compatibility).
-const EID_LEGACY_SET_TIMER: usize = 0x00;
-/// Legacy `console_putchar` EID (deprecated; still serviced for compatibility).
-const EID_LEGACY_CONSOLE_PUTCHAR: usize = 0x01;
+// ---------------------------------------------------------------------------
+// Miss tracker — emits each unhandled (EID, FID) pair exactly once via
+// the UART so P5 Linux bring-up's missing-call surface is loud-not-silent.
+// Capacity 16; on overflow, emit one "tracker full" line and go silent
+// per PLAN C-3.
+// ---------------------------------------------------------------------------
 
-/// `sbi_get_spec_version`.
-const BASE_GET_SPEC_VERSION: usize = 0;
-/// `sbi_probe_extension`.
-const BASE_PROBE_EXTENSION: usize = 3;
-/// `sbi_get_mvendorid`.
-const BASE_GET_MVENDORID: usize = 4;
-/// `sbi_get_marchid`.
-const BASE_GET_MARCHID: usize = 5;
-/// `sbi_get_mimpid`.
-const BASE_GET_MIMPID: usize = 6;
+/// Maximum number of distinct `(EID, FID)` miss pairs tracked before the
+/// printer goes silent. Bounded so the .bss footprint stays predictable.
+const MISS_CAPACITY: usize = 16;
 
-/// Service one SBI exit operating on the in-memory [`TrapFrame`]. The trap
-/// entry restored the guest's GPRs into the frame; we read SBI args, run
-/// the call, write the `SbiRet { error, value }` pair into `regs[10]` and
-/// `regs[11]`, and advance `sepc` past the `ecall` (4 bytes).
+/// One-shot diagnostic gate so each `(EID, FID)` miss prints exactly once.
+/// Single-threaded by virtue of framework C-17 `MAX_HARTS = 1`.
+struct MissTracker {
+    /// Distinct `(EID, FID)` pairs seen so far (slots `0..len` are valid).
+    seen: [(usize, usize); MISS_CAPACITY],
+    /// Number of valid entries in `seen`.
+    len: usize,
+    /// `true` once the "miss tracker full" overflow line has been emitted.
+    overflow_announced: bool,
+}
+
+/// Newtype wrapping `UnsafeCell<MissTracker>`. The `unsafe impl Sync` is
+/// sound because mutation happens only from the single boot hart's trap
+/// dispatch (framework C-17). Mirrors `mm::SlotWrapper` and
+/// `vm::loader::GuestRamWrapper`.
+struct MissesWrapper(UnsafeCell<MissTracker>);
+
+// SAFETY: see MissesWrapper doc.
+unsafe impl Sync for MissesWrapper {}
+
+/// Global miss-tracker storage; mutation gated by the single-hart invariant.
+static MISSES: MissesWrapper = MissesWrapper(UnsafeCell::new(MissTracker {
+    seen: [(0, 0); MISS_CAPACITY],
+    len: 0,
+    overflow_announced: false,
+}));
+
+/// Record `(eid, fid)` and emit a one-shot diagnostic if it's the first
+/// time we see this pair. Always returns `(SBI_ERR_NOT_SUPPORTED, 0)`.
+fn miss(eid: usize, fid: usize) -> (usize, usize) {
+    // SAFETY: single-hart per framework C-17; the trap dispatcher is the
+    // only writer. Borrowing `&mut` from the UnsafeCell here is sound.
+    let tracker = unsafe { &mut *MISSES.0.get() };
+    let already_seen = tracker.seen[..tracker.len]
+        .iter()
+        .any(|&(e, f)| e == eid && f == fid);
+    if !already_seen && tracker.len < MISS_CAPACITY {
+        tracker.seen[tracker.len] = (eid, fid);
+        tracker.len += 1;
+        let _ = writeln!(
+            uart::writer(),
+            "xvisor: sbi miss eid=0x{:x} fid=0x{:x}",
+            eid,
+            fid
+        );
+        if tracker.len == MISS_CAPACITY && !tracker.overflow_announced {
+            tracker.overflow_announced = true;
+            let _ = writeln!(
+                uart::writer(),
+                "xvisor: sbi miss tracker full ({} pairs)",
+                MISS_CAPACITY
+            );
+        }
+    }
+    // else: already_seen, or tracker full; the (MISS_CAPACITY + N)-th distinct
+    // pair is dropped silently per PLAN T-5.
+    (SBI_ERR_NOT_SUPPORTED, 0)
+}
+
+/// Service one SBI exit operating on the in-memory [`TrapFrame`]. The
+/// trap entry restored the guest's GPRs into the frame; we read SBI
+/// args, dispatch by EID, write the `SbiRet { error, value }` pair into
+/// `regs[10]`/`regs[11]`, and advance `sepc` past the `ecall` (4 bytes).
 pub fn dispatch_frame(frame: &mut TrapFrame, eid: usize, fid: usize) {
-    let a0 = frame.regs[10];
-    let a1 = frame.regs[11];
-    let (error, value) = match_sbi(eid, fid, a0, a1);
+    let args = [
+        frame.regs[10],
+        frame.regs[11],
+        frame.regs[12],
+        frame.regs[13],
+        frame.regs[14],
+        frame.regs[15],
+    ];
+    let (error, value) = dispatch_inner(eid, fid, args);
     frame.regs[10] = error;
     frame.regs[11] = value;
     frame.sepc = frame.sepc.wrapping_add(4);
 }
 
-/// Service one SBI exit operating on a [`VCpu`]. Maintained for test fixtures
-/// and any future code that prefers the VCpu-shaped vocabulary.
-#[allow(dead_code)] // vocabulary for explicit run-loop / unit-test fixtures
-pub fn dispatch(vcpu: &mut VCpu, eid: usize, fid: usize) {
-    let a0 = vcpu.guest.x[10];
-    let a1 = vcpu.guest.x[11];
-    let (error, value) = match_sbi(eid, fid, a0, a1);
-    vcpu.guest.x[10] = error;
-    vcpu.guest.x[11] = value;
-    vcpu.guest.sepc = vcpu.guest.sepc.wrapping_add(4);
-}
-
-/// Core SBI table — pure function, no side effects on its arguments. Returns
-/// the `(error, value)` pair to write into `a0/a1`.
-fn match_sbi(eid: usize, fid: usize, a0: usize, a1: usize) -> (usize, usize) {
-    match (eid, fid) {
-        // ---- BASE extension --------------------------------------------------
-        (EID_BASE, BASE_GET_SPEC_VERSION) => (SBI_SUCCESS, SBI_SPEC_VERSION_V2_0),
-        (EID_BASE, BASE_PROBE_EXTENSION) => {
-            let probed = a0;
-            let supported = matches!(
-                probed,
-                EID_BASE | EID_TIME | EID_SRST | EID_LEGACY_SET_TIMER | EID_LEGACY_CONSOLE_PUTCHAR,
-            );
-            (SBI_SUCCESS, if supported { 1 } else { 0 })
-        }
-        (EID_BASE, BASE_GET_MVENDORID)
-        | (EID_BASE, BASE_GET_MARCHID)
-        | (EID_BASE, BASE_GET_MIMPID) => (SBI_SUCCESS, 0),
-
-        // ---- Timer extension (v0.2) -----------------------------------------
-        (EID_TIME, 0) => {
-            // a0:a1 = stime_value on RV32; a0 alone on RV64. We're RV64.
-            let stime = a0 as u64;
-            let ret = sbi_rt::set_timer(stime);
-            (ret.error as usize, ret.value as usize)
-        }
-
-        // ---- Legacy console putchar (EID 0x01) ------------------------------
-        #[allow(deprecated)]
-        (EID_LEGACY_CONSOLE_PUTCHAR, _) => {
-            let c = a0;
-            sbi_rt::legacy::console_putchar(c);
-            (SBI_SUCCESS, 0)
-        }
-
-        // ---- Legacy set_timer (EID 0x00) ------------------------------------
-        #[allow(deprecated)]
-        (EID_LEGACY_SET_TIMER, _) => {
-            let stime = a0 as u64;
-            sbi_rt::legacy::set_timer(stime);
-            (SBI_SUCCESS, 0)
-        }
-
-        // ---- SRST (system reset) --------------------------------------------
-        (EID_SRST, 0) => {
-            // a0 = reset_type, a1 = reset_reason. We forward Shutdown/NoReason
-            // unconditionally — the host SBI halts the machine and never
-            // returns. Any non-shutdown reset_type would also be valid but
-            // the demo never issues anything else.
-            let _ = (a0, a1);
-            sbi_rt::system_reset(Shutdown, NoReason);
-            // Should not reach; the host SBI shutdown is terminal.
-            (SBI_SUCCESS, 0)
-        }
-
-        // ---- Unknown EID/FID ------------------------------------------------
-        _ => (SBI_ERR_NOT_SUPPORTED, 0),
-    }
+/// Pure dispatch: route to the per-EID module by outer match on `eid`;
+/// each module decides whether the FID is in-range. Out-of-range FIDs
+/// and unknown EIDs alike fall to the miss path.
+fn dispatch_inner(eid: usize, fid: usize, args: [usize; 6]) -> (usize, usize) {
+    let routed: Option<(usize, usize)> = match eid {
+        base::EID => base::dispatch(fid, args),
+        time::EID => time::dispatch(fid, args),
+        ipi::EID => ipi::dispatch(fid, args),
+        rfence::EID => rfence::dispatch(fid, args),
+        hsm::EID => hsm::dispatch(fid, args),
+        srst::EID => srst::dispatch(fid, args),
+        dbcn::EID => dbcn::dispatch(fid, args),
+        legacy_set_timer::EID => legacy_set_timer::dispatch(fid, args),
+        legacy_console_putchar::EID => legacy_console_putchar::dispatch(fid, args),
+        _ => None,
+    };
+    routed.unwrap_or_else(|| miss(eid, fid))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::vcpu::context::{GuestRegs, VCpu};
 
-    fn mk_vcpu(eid: usize, fid: usize, a0: usize) -> VCpu {
-        let mut v = VCpu {
-            guest: GuestRegs {
-                x: [0; 32],
-                sepc: 0,
-                sstatus: 0,
-                hstatus: 0,
-            },
-            host_sp: 0,
-            host_ra: 0,
-        };
-        v.guest.x[10] = a0;
-        v.guest.x[16] = fid; // a6
-        v.guest.x[17] = eid; // a7
-        v
+    #[test]
+    fn unknown_eid_returns_not_supported() {
+        // Direct test of the inner dispatcher; the outer trap path is
+        // exercised by the integration suite.
+        let (err, val) = dispatch_inner(0xDEAD, 0, [0; 6]);
+        assert_eq!(err, SBI_ERR_NOT_SUPPORTED);
+        assert_eq!(val, 0);
     }
 
     #[test]
-    fn unknown_eid_returns_not_supported_and_advances_sepc() {
-        let mut v = mk_vcpu(0xDEAD, 0, 0);
-        v.guest.sepc = 0x8000_0000;
-        dispatch(&mut v, 0xDEAD, 0);
-        assert_eq!(v.guest.x[10], SBI_ERR_NOT_SUPPORTED);
-        assert_eq!(v.guest.x[11], 0);
-        assert_eq!(v.guest.sepc, 0x8000_0004);
+    fn base_get_spec_version_v2_0() {
+        let (err, val) = dispatch_inner(base::EID, 0, [0; 6]);
+        assert_eq!(err, SBI_SUCCESS);
+        assert_eq!(val, 0x0200_0000);
     }
 
     #[test]
-    fn probe_extension_recognises_serviced_eids() {
-        for eid in [
-            EID_BASE,
-            EID_TIME,
-            EID_SRST,
-            EID_LEGACY_SET_TIMER,
-            EID_LEGACY_CONSOLE_PUTCHAR,
+    fn base_get_impl_id_is_xvisor() {
+        let (err, val) = dispatch_inner(base::EID, 1, [0; 6]);
+        assert_eq!(err, SBI_SUCCESS);
+        assert_eq!(val, base::SBI_IMPL_ID_XVISOR);
+    }
+
+    #[test]
+    fn probe_extension_recognises_every_supported_eid() {
+        for probed in [
+            base::EID,
+            time::EID,
+            ipi::EID,
+            rfence::EID,
+            hsm::EID,
+            srst::EID,
+            dbcn::EID,
+            legacy_set_timer::EID,
+            legacy_console_putchar::EID,
         ] {
-            let mut v = mk_vcpu(EID_BASE, BASE_PROBE_EXTENSION, eid);
-            dispatch(&mut v, EID_BASE, BASE_PROBE_EXTENSION);
-            assert_eq!(v.guest.x[10], SBI_SUCCESS, "eid 0x{:x}", eid);
-            assert_eq!(v.guest.x[11], 1, "eid 0x{:x}", eid);
+            let mut args = [0usize; 6];
+            args[0] = probed;
+            let (err, val) = dispatch_inner(base::EID, 3, args);
+            assert_eq!(err, SBI_SUCCESS, "eid 0x{:x}", probed);
+            assert_eq!(val, 1, "eid 0x{:x}", probed);
         }
     }
 
     #[test]
-    fn probe_extension_rejects_unknown_eid() {
-        let mut v = mk_vcpu(EID_BASE, BASE_PROBE_EXTENSION, 0xDEAD);
-        dispatch(&mut v, EID_BASE, BASE_PROBE_EXTENSION);
-        assert_eq!(v.guest.x[10], SBI_SUCCESS);
-        assert_eq!(v.guest.x[11], 0);
+    fn probe_extension_rejects_unknown() {
+        let mut args = [0usize; 6];
+        args[0] = 0xDEAD;
+        let (err, val) = dispatch_inner(base::EID, 3, args);
+        assert_eq!(err, SBI_SUCCESS);
+        assert_eq!(val, 0);
     }
 
     #[test]
-    fn spec_version_is_v2_0() {
-        let mut v = mk_vcpu(EID_BASE, BASE_GET_SPEC_VERSION, 0);
-        dispatch(&mut v, EID_BASE, BASE_GET_SPEC_VERSION);
-        assert_eq!(v.guest.x[10], SBI_SUCCESS);
-        assert_eq!(v.guest.x[11], 0x0200_0000);
+    fn hsm_get_status_hart0_started() {
+        let (err, val) = dispatch_inner(hsm::EID, 2, [0; 6]);
+        assert_eq!(err, SBI_SUCCESS);
+        assert_eq!(val, hsm::STATE_STARTED);
+    }
+
+    #[test]
+    fn hsm_hart_start_hart0_already_available() {
+        let (err, _val) = dispatch_inner(hsm::EID, 0, [0; 6]);
+        assert_eq!(err, SBI_ERR_ALREADY_AVAILABLE);
+    }
+
+    #[test]
+    fn hsm_hart_start_nonzero_invalid_param() {
+        let mut args = [0usize; 6];
+        args[0] = 1;
+        let (err, _val) = dispatch_inner(hsm::EID, 0, args);
+        assert_eq!(err, SBI_ERR_INVALID_PARAM);
+    }
+
+    #[test]
+    fn dbcn_console_write_zero_bytes_succeeds() {
+        // num_bytes=0, addr_lo=arbitrary, addr_hi=0; should not touch addr.
+        let (err, val) = dispatch_inner(dbcn::EID, 0, [0, 0xDEAD, 0, 0, 0, 0]);
+        assert_eq!(err, SBI_SUCCESS);
+        assert_eq!(val, 0);
+    }
+
+    #[test]
+    fn dbcn_console_write_rejects_a2_nonzero_on_rv64() {
+        let (err, val) = dispatch_inner(dbcn::EID, 0, [1, 0x8020_0000, 1, 0, 0, 0]);
+        assert_eq!(err, SBI_ERR_FAILED);
+        assert_eq!(val, 0);
+    }
+
+    #[test]
+    fn srst_reset_type_shutdown_is_zero() {
+        assert_eq!(srst::ResetType::Shutdown as u32, 0);
+        assert_eq!(srst::ResetReason::NoReason as u32, 0);
     }
 }

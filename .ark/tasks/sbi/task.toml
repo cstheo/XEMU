@@ -1,0 +1,14 @@
+id = "sbi"
+title = "add formal SBI shim"
+tier = "deep"
+phase = "committed"
+iteration = 1
+max_iterations = 3
+created_at = "2026-05-26T06:45:09.722348Z"
+updated_at = "2026-05-27T16:06:44.210767Z"
+committed_at = "2026-05-27T16:06:44.210767Z"
+branch = "feat/xvisor-sbi"
+worktree_path = ".ark/worktrees/feat/xvisor-sbi"
+base_branch = "feat/xvisor"
+start_head = "068acb095c4e894b79fce56d9c0fd1f9719d10d4"
+journal_path = ".ark/workspace/anekoique/journal-1.md"

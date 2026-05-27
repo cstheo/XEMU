@@ -14,5 +14,6 @@ are auto-maintained.
 | `hext` | add xvisor hext | 2026-05-21 from task `hext` |
 | `mm` | add xvisor mm | 2026-05-23 from task `mm` |
 | `guest` | add xvisor guest | 2026-05-26 from task `guest` |
+| `sbi` | add formal SBI shim | 2026-05-27 from task `sbi` |
 
 <!-- ARK:FEATURES:END -->

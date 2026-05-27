@@ -167,3 +167,31 @@ xvisor becomes a hypervisor: VS-mode guests enter via `sret`, ecall round-trips 
 | Hash | Message |
 |------|---------|
 | _(none)_ |   |
+
+## Session 7: Add formal SBI shim
+
+**Date**: 2026-05-28
+**Slug**: sbi
+**Branch**: `feat/xvisor-sbi`
+**Base Branch**: `feat/xvisor`
+**Start Head**: `068acb0`
+**Closing Commit**: <PENDING:sbi>
+
+### Summary
+
+Full SBI v2.0 surface (9 EIDs) served from per-EID modules; Sstc-backed vstimecmp; new sbi-tests suite.
+
+### Main Changes
+
+| Area | Description |
+|------|-------------|
+| sbi/ split | Per-EID modules: base, time, dbcn, ipi, rfence, hsm, srst, legacy_{set_timer,console_putchar} |
+| Sstc | hext::init enables henvcfg.STCE=1, panics if unsupported; time::set_timer writes vstimecmp directly |
+| Diagnostics | MissTracker prints unhandled (EID, FID) once per pair; overflow line at slot 16 |
+| Test suite | xkernels/tests/sbi-tests/ — 7 tests, per-test QEMU lifecycle, all PASS |
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| _(none)_ |   |

@@ -39,6 +39,12 @@ QEMU_HARTS     ?= 1
 QEMU_MEM       ?= 256M
 QEMU_BIOS      ?= default
 
+# `X_QEMU_EXTRA` is appended to QEMU_FLAGS so callers can pass extra `-cpu`
+# (or any other) flags from the command line. When both `-cpu` flags are
+# present, QEMU honours the **last** one — drive Sstc-absent regression
+# tests as: `make run X_QEMU_EXTRA='-cpu rv64,h=true,sstc=false'`.
+X_QEMU_EXTRA   ?=
+
 QEMU_FLAGS = \
   -nographic \
   -machine $(QEMU_MACHINE) \
@@ -46,7 +52,8 @@ QEMU_FLAGS = \
   -smp $(QEMU_HARTS) \
   -m $(QEMU_MEM) \
   -bios $(QEMU_BIOS) \
-  -kernel $(OUT_BIN)
+  -kernel $(OUT_BIN) \
+  $(X_QEMU_EXTRA)
 
 # Rule: guests/<name>.bin built from guests/<name>.S via as + objcopy.
 guests/%.bin: guests/%.S

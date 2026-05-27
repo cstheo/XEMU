@@ -13,6 +13,7 @@
 | 4 | 2026-05-21 | Add xvisor hext framework | `hext` | `feat/xvisor-hext` | <PENDING:hext> | `journal-1.md` |
 | 5 | 2026-05-23 | Add xvisor mm framework | `mm` | `feat/xvisor-mm` | <PENDING:mm> | `journal-1.md` |
 | 6 | 2026-05-26 | Add xvisor-guest platform + first VS-mode entry | `guest` | `feat/xvisor-guest` | <PENDING:guest> | `journal-1.md` |
+| 7 | 2026-05-28 | Add formal SBI shim | `sbi` | `feat/xvisor-sbi` | <PENDING:sbi> | `journal-1.md` |
 
 <!-- ARK:SESSIONS:END -->
 
